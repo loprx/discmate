@@ -101,16 +101,21 @@ struct DiagnosticDiscEvidence: Codable, Equatable, Sendable {
     let rootEntryCount: UInt32?
     let appendable: Bool?
     let imageBytes: UInt64?
+    let dvdROMBookType: Bool?
+    let readLimitBlocks: UInt64?
+    let writeLimitBlocks: UInt64?
 
     init(latestSession: UInt16? = nil, latestStartLBA: UInt32? = nil,
          nextWritableLBA: UInt32? = nil, freeBlocks: UInt32? = nil,
          rootEntryCount: UInt32? = nil, appendable: Bool? = nil, imageBytes: UInt64? = nil,
-         filesystem: DiagnosticFilesystem? = nil, writeState: DiscWriteState? = nil) {
+         filesystem: DiagnosticFilesystem? = nil, writeState: DiscWriteState? = nil,
+         dvdROMBookType: Bool? = nil, readLimitBlocks: UInt64? = nil, writeLimitBlocks: UInt64? = nil) {
         self.writeState = writeState
         self.filesystem = filesystem
         self.latestSession = latestSession; self.latestStartLBA = latestStartLBA
         self.nextWritableLBA = nextWritableLBA; self.freeBlocks = freeBlocks
         self.rootEntryCount = rootEntryCount; self.appendable = appendable; self.imageBytes = imageBytes
+        self.dvdROMBookType = dvdROMBookType; self.readLimitBlocks = readLimitBlocks; self.writeLimitBlocks = writeLimitBlocks
     }
 }
 

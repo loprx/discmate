@@ -1,5 +1,6 @@
 import Foundation
 import DiskArbitration
+import IOKit
 
 // The Disk Arbitration daemon interprets -s as a snapshot request even for
 // cd9660, so it cannot forward ISO session selection on macOS 26.6.1.
@@ -96,6 +97,35 @@ final class SessionMountService {
         try identity.validate()
         try checkSystem(dm_udf_mount_matches(path.path, identity.bsd), "确认 UDF 只读挂载来源")
         return path
+    }
+
+    /// A DVD+R can be exposed as DVD-ROM by IOKit. Reuse the system's
+    /// read-only ISO mount without admitting that media to the session reader.
+    func currentReadOnlyDVDMount(bsd: String) throws -> URL? {
+        guard let disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, "/dev/\(bsd)"),
+              let registryID = readOnlyDVDRegistryID(disk),
+              let description = DADiskCopyDescription(disk) as? [String: Any],
+              description[kDADiskDescriptionMediaWholeKey as String] as? Bool == true,
+              description[kDADiskDescriptionVolumeKindKey as String] as? String == "cd9660",
+              let path = description[kDADiskDescriptionVolumePathKey as String] as? URL else { return nil }
+        try checkSystem(dm_mount_matches(path.path, bsd), "确认系统已挂载的光盘目录")
+        guard let current = DADiskCreateFromBSDName(kCFAllocatorDefault, session, "/dev/\(bsd)"),
+              readOnlyDVDRegistryID(current) == registryID else {
+            try checkSystem(ENXIO, "复核只读光盘身份")
+            return nil
+        }
+        return path
+    }
+
+    private func readOnlyDVDRegistryID(_ disk: DADisk) -> UInt64? {
+        let media = DADiskCopyIOMedia(disk)
+        guard media != 0 else { return nil }
+        defer { IOObjectRelease(media) }
+        guard IOObjectConformsTo(media, "IODVDMedia") != 0,
+              IORegistryEntryCreateCFProperty(media, "Type" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? String == "DVD-ROM" else { return nil }
+        var id: UInt64 = 0
+        return IORegistryEntryGetRegistryEntryID(media, &id) == KERN_SUCCESS ? id : nil
     }
     func unmountForSessionClose(_ identity: MediaIdentity, trace: (DiagnosticEventKind, NSError?) -> Void) async throws {
         let whole = try disk(identity)

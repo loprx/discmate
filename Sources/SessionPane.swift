@@ -82,6 +82,7 @@ struct SessionPane: View {
 
                 HStack {
                     if let snapshot = model.snapshot, snapshot.incompleteSession, snapshot.reservedTrack == nil,
+                       !snapshot.identity.dvdROMBookType,
                        let drivePath, snapshot.identity.bsd == bsd {
                         Button("手动关闭会话…") {
                             closeTarget = ManualSessionClose(snapshot: snapshot, drivePath: drivePath)
@@ -95,7 +96,7 @@ struct SessionPane: View {
                               ? "末次会话未封闭，不能正常挂载；可使用只读校验读取已记录文件。"
                               : model.unsupportedFilesystem != nil || model.snapshot?.udf != nil
                               ? "只读打开 macOS 当前已挂载的 UDF 光盘；不选择其他会话、不写盘，也不校验文件正文。"
-                              : "只读挂载最新会话，可能需要 macOS 管理员授权；通常数秒，系统忙时可能更久。不会逐个读取或校验文件。请等待打开完成后再推出。")
+                              : "只读打开最新会话，可能需要 macOS 管理员授权。部分只读 DVD 会打开系统当前挂载的目录。通常数秒，请等待打开完成后再推出。")
                 }
                 if model.unsupportedFilesystem != nil {
                     Text("UDF 仅支持打开系统已挂载的内容。")

@@ -25,7 +25,7 @@ static int inputs(int argc, char **argv, uint64_t *identity, uint64_t *start) {
 }
 static int perform(const char *bsd, uint64_t identity, uint32_t expectedStart, char *mountpoint, size_t capacity) {
     DMMedia media = {0}; DMDisc disc = {0}; DMTrack latest = {0};
-    int error = dm_media(bsd, &media);
+    int error = dm_observed_media(bsd, &media);
     if (error) return error;
     if (media.registryID != identity) return ESTALE;
     char device[64], raw[64];
@@ -39,7 +39,8 @@ static int perform(const char *bsd, uint64_t identity, uint32_t expectedStart, c
     for (uint32_t n = 1; n <= disc.lastTrack; ++n) {
         DMTrack track = {0}; error = dm_track(fd, n, &track);
         if (error) goto close_device;
-        if (track.number != n || (uint64_t)track.start + track.blocks > media.bytes / 2048) { error = EINVAL; goto close_device; }
+        if (track.number != n || ((!media.dvdROMBookType || !track.blank) &&
+            (uint64_t)track.start + track.blocks > media.bytes / 2048)) { error = EINVAL; goto close_device; }
         if (!track.blank && !(disc.lastState == 0 && track.session == disc.sessions)) latest = track;
     }
     uint32_t directoryStart = 0;
@@ -59,7 +60,7 @@ close_device:
     if (snprintf(mountpoint, capacity, "/Volumes/DiscMate-Session-%u-%08x", latest.session, arc4random()) >= (int)capacity) return EINVAL;
     if (mkdir(mountpoint, 0755)) return errno;
     DMMedia current = {0};
-    error = dm_media(bsd, &current);
+    error = dm_observed_media(bsd, &current);
     if (error || current.registryID != identity) { rmdir(mountpoint); return error ? error : ESTALE; }
     char sector[16]; snprintf(sector, sizeof(sector), "%u", expectedStart);
     pid_t child = fork();
@@ -84,7 +85,7 @@ static int unmount_session(const char *bsd, uint64_t identity) {
     struct statfs fs;
     if (statfs(path, &fs)) return errno;
     if (strcmp(fs.f_mntonname, path)) return ESTALE;
-    if ((error = dm_mount_matches(path, bsd)) || (error = dm_media(bsd, &media))) return error;
+    if ((error = dm_mount_matches(path, bsd)) || (error = dm_observed_media(bsd, &media))) return error;
     if (media.registryID != identity) return ESTALE;
     if (unmount(path, 0)) return errno;
     // rmdir only removes an empty mountpoint, never its contents.

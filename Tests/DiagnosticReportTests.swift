@@ -75,6 +75,32 @@ enum DiagnosticReportTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("discmate-diagnostics-tests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let secret = "/Users/private-person/Downloads/私人合同.pdf?token=secret-token"
+        let mountStore = DiagnosticReportStore(directory: root.appendingPathComponent("system-dvd-mount"))
+        for opened in [true, false] {
+            let id = mountStore.startTask(kind: .openLatest, media: .dvdPlusR)
+            let unsupported = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP),
+                userInfo: [NSLocalizedDescriptionKey: secret])
+            mountStore.record(taskID: id, event: .preflightCapabilityRejected, error: unsupported)
+            mountStore.record(taskID: id, event: opened ? .mountReused : .failed,
+                error: opened ? nil : unsupported)
+            let outcome: DiagnosticOutcome = opened ? .completed : .failed
+            mountStore.finish(taskID: id, outcome: outcome)
+            let data = try await mountStore.exportData(taskID: id)
+            let report = try decode(data)
+            precondition(report.id == id && report.task == .openLatest && report.outcome == outcome)
+            precondition(report.events.contains { $0.kind == .preflightCapabilityRejected &&
+                $0.errorCodes.contains { $0.source == .posix && $0.code == Int64(ENOTSUP) } })
+            precondition(report.events.contains { $0.kind == .mountReused } == opened)
+            precondition(!String(decoding: data, as: UTF8.self).contains(secret))
+        }
+        let appendID = mountStore.startTask(kind: .appendPreparation, media: .dvdPlusR)
+        let disc = DiagnosticDiscEvidence(latestSession: 1, nextWritableLBA: 3456, freeBlocks: 2_291_648,
+            filesystem: .isoJoliet, writeState: .appendReady, dvdROMBookType: true,
+            readLimitBlocks: 1408, writeLimitBlocks: 2_295_104)
+        mountStore.record(taskID: appendID, event: .preparing, evidence: DiagnosticEvidence(disc: disc))
+        mountStore.finish(taskID: appendID, outcome: .completed)
+        let appendReport = try decode(await mountStore.exportData(taskID: appendID))
+        precondition(appendReport.events.contains { $0.kind == .preparing && $0.evidence?.disc == disc })
         let store = DiagnosticReportStore(directory: root, appVersion: secret, appBuild: "1.2.3")
         precondition(DiagnosticDriveModel.knownModel(secret) == .unknown)
         precondition(DiagnosticDriveModel.knownModel("Lenovo Ultraslim DVD") == .lenovoUltraslimDVD)

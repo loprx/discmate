@@ -1,16 +1,19 @@
 import Foundation
 import CryptoKit
 import Darwin
+import DiscRecording
 
 struct MediaIdentity: Equatable, Sendable {
     let bsd: String
     let registryID: UInt64
     let bytes: UInt64
+    var dvdROMBookType = false
     static func current(_ bsd: String) throws -> MediaIdentity {
         guard bsd.range(of: "^disk[0-9]+$", options: .regularExpression) != nil else { throw DiscFailure("无效的光盘设备标识。") }
         var raw = DMMedia()
-        try checkSystem(dm_media(bsd, &raw), "识别 DVD+R")
-        return MediaIdentity(bsd: bsd, registryID: raw.registryID, bytes: raw.bytes)
+        try checkSystem(dm_observed_media(bsd, &raw), "识别光盘介质")
+        return MediaIdentity(bsd: bsd, registryID: raw.registryID, bytes: raw.bytes,
+            dvdROMBookType: raw.dvdROMBookType != 0)
     }
     func validate() throws {
         guard try Self.current(bsd) == self else { throw DiscFailure("光盘已更换或设备已重连，请重新识别。") }
@@ -64,6 +67,8 @@ struct SessionSnapshot: Sendable {
     // A previously reserved fragment belongs to the open session after latest.
     // Only the complete preceding session supplies filesystem metadata.
     var reservedTrack: RecordedTrack? = nil
+    var appendCapacityBlocks: UInt64? = nil
+    var writeLimitBlocks: UInt64 { identity.dvdROMBookType ? appendCapacityBlocks ?? 0 : identity.bytes / 2048 }
     var writable: RecordedTrack? {
         if let reservedTrack { return reservedTrack }
         guard let last = tracks.last, last.blank, !last.damaged, last.nextWritable != nil else { return nil }
@@ -77,7 +82,7 @@ struct SessionSnapshot: Sendable {
         guard importableISO || bridge != nil || udf != nil else { return .unsupportedFormat }
         guard let writable, let start = writable.nextWritable,
               tracks.filter({ !$0.blank }).allSatisfy({ !$0.damaged && UInt64($0.start) + UInt64($0.blocks) <= start }),
-              UInt64(start) + UInt64(writable.freeBlocks) <= identity.bytes / 2048 else { return .noWritableTrack }
+              UInt64(start) + UInt64(writable.freeBlocks) <= writeLimitBlocks else { return .noWritableTrack }
         if writable.freeBlocks == 0 { return .full }
         if reservedTrack != nil { return .appendReady }
         return IncrementalISO.hasSpaceForSession(writable.freeBlocks) ? .appendReady : .insufficientSpace
@@ -127,6 +132,7 @@ final class DVDSessionReader {
 
     func scan() throws -> SessionSnapshot {
         try preflight()
+        let profile = try identity.dvdROMBookType ? dvdPlusRProfile() : nil
         var disc = DMDisc()
         try checkSystem(dm_disc(fd, &disc), "读取会话状态")
         guard disc.status != 0, (disc.lastState == 0 || disc.lastState == 1 || disc.lastState == 3), disc.lastTrack > 0, disc.lastTrack <= 64 else {
@@ -137,7 +143,9 @@ final class DVDSessionReader {
             try preflight()
             var raw = DMTrack()
             try checkSystem(dm_track(fd, number, &raw), "读取轨道 \(number)")
-            guard raw.number == number, UInt64(raw.start) + UInt64(raw.blocks) <= identity.bytes / 2048 else {
+            let upperBound = profile?.appendable == true && raw.blank != 0
+                ? Self.singleLayerDVDPlusRBlocks : identity.bytes / 2048
+            guard raw.number == number, UInt64(raw.start) + UInt64(raw.blocks) <= upperBound else {
                 throw DiscFailure("轨道地址无效，已停止读取。")
             }
             tracks.append(RecordedTrack(number: raw.number, session: raw.session, start: raw.start, blocks: raw.blocks,
@@ -170,10 +178,45 @@ final class DVDSessionReader {
                     nextWritable: nil, freeBlocks: 0)
             }
         }
-        let snapshot = try Self.scanSession(identity: identity, tracks: readable, latest: directoryTrack,
+        var snapshot = try Self.scanSession(identity: identity, tracks: readable, latest: directoryTrack,
             discStatus: disc.status, lastState: disc.lastState, read: read(lba:bytes:tracks:))
+        if let profile, profile.appendable, snapshot.appendable {
+            snapshot.appendCapacityBlocks = try Self.bookTypeAppendLimit(recordedBlocks: identity.bytes / 2048,
+                driveFreeBlocks: profile.freeBlocks, writable: snapshot.writable)
+        }
         try preflight()
         return snapshot
+    }
+
+    // DVD+R is single-layer here. The separate DVD+R DL profile is excluded.
+    private static let singleLayerDVDPlusRBlocks: UInt64 = 2_295_104
+
+    static func bookTypeAppendLimit(recordedBlocks: UInt64, driveFreeBlocks: UInt32?,
+                                    writable: RecordedTrack?) throws -> UInt64 {
+        guard let writable, writable.untouchedWritable, let start = writable.nextWritable,
+              UInt64(start) >= recordedBlocks, writable.freeBlocks > 0,
+              writable.freeBlocks == driveFreeBlocks,
+              UInt64(start) + UInt64(writable.freeBlocks) <= singleLayerDVDPlusRBlocks else {
+            throw AppendPreflightFailure(.capacity, "DVD-ROM 兼容标记下，光驱可用空间与空白轨道数据不一致，无法确认安全的追加范围。")
+        }
+        return UInt64(start) + UInt64(writable.freeBlocks)
+    }
+
+    private func dvdPlusRProfile() throws -> (appendable: Bool, freeBlocks: UInt32?) {
+        guard let device = DRDevice(forBSDName: identity.bsd) else {
+            try checkSystem(ENXIO, "获取光驱实际介质类型")
+            return (false, nil)
+        }
+        let status = device.status() as NSDictionary
+        guard let media = status[DRDeviceMediaInfoKey] as? NSDictionary,
+              media[DRDeviceMediaBSDNameKey] as? String == identity.bsd,
+              media[DRDeviceMediaTypeKey] as? String == DRDeviceMediaTypeDVDPlusR else {
+            try checkSystem(ENOTSUP, "确认实际介质为 DVD+R")
+            return (false, nil)
+        }
+        try preflight()
+        return (DiscWriteState.classify(status: status, driveInfo: device.info() as NSDictionary) == .appendCandidate,
+                DiscWriteState.freeBlocks(media))
     }
 
     static func scanSession(identity: MediaIdentity, tracks readable: [RecordedTrack], latest: RecordedTrack,

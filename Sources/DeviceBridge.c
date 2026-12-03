@@ -134,7 +134,7 @@ int dm_registry_optical_probe(DMOpticalRegistryProbe *out) {
     return error;
 }
 
-int dm_media(const char *bsd, DMMedia *out) {
+int dm_observed_media(const char *bsd, DMMedia *out) {
     io_service_t media = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, bsd));
     if (!media) return ENXIO;
     int error = ENOTSUP;
@@ -145,12 +145,14 @@ int dm_media(const char *bsd, DMMedia *out) {
         CFTypeRef size = CFDictionaryGetValue(props, CFSTR("Size"));
         CFTypeRef block = CFDictionaryGetValue(props, CFSTR("Preferred Block Size"));
         int64_t bytes = 0; int32_t blockSize = 0; uint64_t identity = 0;
-        if (type && CFEqual(type, CFSTR("DVD+R")) && size && block &&
+        bool rom = type && CFEqual(type, CFSTR("DVD-ROM")) &&
+            CFDictionaryGetValue(props, CFSTR("Writable")) == kCFBooleanFalse;
+        if ((rom || (type && CFEqual(type, CFSTR("DVD+R")))) && size && block &&
             CFGetTypeID(size) == CFNumberGetTypeID() && CFGetTypeID(block) == CFNumberGetTypeID() &&
             CFNumberGetValue(size, kCFNumberSInt64Type, &bytes) &&
             CFNumberGetValue(block, kCFNumberSInt32Type, &blockSize) && bytes > 0 && blockSize == 2048 &&
             IORegistryEntryGetRegistryEntryID(media, &identity) == KERN_SUCCESS) {
-            *out = (DMMedia){identity, (uint64_t)bytes, (uint32_t)blockSize}; error = 0;
+            *out = (DMMedia){identity, (uint64_t)bytes, (uint32_t)blockSize, rom}; error = 0;
         }
     }
     if (props) CFRelease(props);
@@ -211,7 +213,7 @@ int dm_registry_media(const char *path, uint64_t driveID, char *bsd, size_t capa
             CFTypeRef name = IORegistryEntryCreateCFProperty(child, CFSTR("BSD Name"), kCFAllocatorDefault, 0);
             if (name && CFGetTypeID(name) == CFStringGetTypeID() &&
                 CFStringGetCString(name, bsd, capacity, kCFStringEncodingUTF8)) {
-                error = dm_media(bsd, out);
+                error = dm_observed_media(bsd, out);
                 uint64_t mediaID = 0;
                 if (!error && (IORegistryEntryGetRegistryEntryID(child, &mediaID) != KERN_SUCCESS || mediaID != out->registryID)) error = EAGAIN;
             } else { error = EAGAIN; }
