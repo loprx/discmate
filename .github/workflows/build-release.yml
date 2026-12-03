@@ -12,8 +12,11 @@ permissions:
 jobs:
   build:
     name: Test and package (arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DISCMATE_RELEASE_SDK: '26.5'
     outputs:
       artifact: ${{ steps.package.outputs.artifact }}
       archive: ${{ steps.package.outputs.archive }}
@@ -30,7 +33,12 @@ jobs:
           test "$(uname -m)" = arm64
           sw_vers
           xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          echo "Build SDK: $sdk"
+          if [ "$sdk" != "$DISCMATE_RELEASE_SDK" ]; then
+            echo "Expected macOS SDK $DISCMATE_RELEASE_SDK, found $sdk" >&2
+            exit 1
+          fi
           git rev-parse HEAD
 
       - name: Verify the tagged commit is on main
@@ -49,6 +57,13 @@ jobs:
         run: |
           release_tag=${GITHUB_REF_NAME%%-ci.*}
           DISCMATE_VERSION="${release_tag#v}" DISCMATE_BUILD_NUMBER="$GITHUB_RUN_ID" zsh build.sh
+          build_info=$(xcrun vtool -show-build build/DiscMate.app/Contents/MacOS/DiscMate)
+          print -r -- "$build_info"
+          linked_sdk=$(awk '$1 == "sdk" { print $2 }' <<< "$build_info")
+          if [[ "$linked_sdk" != "$DISCMATE_RELEASE_SDK" ]]; then
+            print -u2 "Expected linked macOS SDK $DISCMATE_RELEASE_SDK, found ${linked_sdk:-unknown}"
+            exit 1
+          fi
           version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/DiscMate.app/Contents/Info.plist)
           build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/DiscMate.app/Contents/Info.plist)
           if [[ "$release_tag" != "v$version" || "$GITHUB_RUN_ID" != "$build" ]]; then
