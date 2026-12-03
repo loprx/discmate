@@ -114,7 +114,7 @@ static int32_t exclusiveSession(const char *path, uint64_t mediaID, uint16_t ses
     DMMedia media;
     char bsd[64];
     if (dm_registry_identity(path, &driveID) || dm_registry_media(path, driveID, bsd, sizeof(bsd), &media) ||
-        media.registryID != mediaID) return kIOReturnNotAttached;
+        media.registryID != mediaID || media.dvdROMBookType) return kIOReturnNotAttached;
     // Walk from this exact medium to its authoring service, never pick the first drive on the bus.
     io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(mediaID));
     while (service && !IOObjectConformsTo(service, "IODVDServices")) {
@@ -139,7 +139,7 @@ static int32_t exclusiveSession(const char *path, uint64_t mediaID, uint16_t ses
     SCSITaskDeviceInterface **device = (*mmc)->GetSCSITaskDeviceInterface(mmc);
     rc = kIOReturnNoDevice;
     if (device) {
-        if (!dm_registry_media(path, driveID, bsd, sizeof(bsd), &media) && media.registryID == mediaID) {
+        if (!dm_registry_media(path, driveID, bsd, sizeof(bsd), &media) && media.registryID == mediaID && !media.dvdROMBookType) {
             rc = (*device)->ObtainExclusiveAccess(device);
             if (!rc) {
                 r->exclusive = 1;

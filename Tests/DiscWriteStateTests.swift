@@ -49,6 +49,18 @@ enum DiscWriteStateTests {
         precondition(scanned(nwa: nil) == .noWritableTrack && scanned(damaged: true) == .noWritableTrack)
         precondition(scanned(nwa: 500) == .noWritableTrack && scanned(nwa: 2000) == .noWritableTrack)
         precondition(scanned(16_385) == .insufficientSpace)
+        let bookTypeTrack = RecordedTrack(number: 2, session: 2, start: 3456, blocks: 2_291_648,
+            blank: true, damaged: false, nextWritable: 3456, freeBlocks: 2_291_648)
+        let limit = try DVDSessionReader.bookTypeAppendLimit(recordedBlocks: 1408, driveFreeBlocks: 2_291_648,
+            writable: bookTypeTrack)
+        precondition(limit == 2_295_104)
+        for (recorded, free): (UInt64, UInt32?) in [(3457, 2_291_648), (1408, 2_291_647), (1408, nil)] {
+            do {
+                _ = try DVDSessionReader.bookTypeAppendLimit(recordedBlocks: recorded, driveFreeBlocks: free,
+                    writable: bookTypeTrack)
+                preconditionFailure("Unconfirmed DVD-ROM book type capacity accepted")
+            } catch is AppendPreflightFailure {}
+        }
         print("PASS disc write states: ROM, closed, full, unknown, drive capability, session state, NWA and space")
     }
 }

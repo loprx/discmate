@@ -191,6 +191,7 @@ private final class DiscBurnWorker: NSObject {
         let media = status[DRDeviceMediaInfoKey] as? NSDictionary
         try DiscWriteState.classify(status: status, driveInfo: device.info() as NSDictionary).require(.appendCandidate)
         guard media?[DRDeviceMediaBSDNameKey] as? String == fresh.identity.bsd,
+              media?[DRDeviceMediaTypeKey] as? String == DRDeviceMediaTypeDVDPlusR,
               let burn = DRBurn(for: device) else {
             throw DiscFailure("目标光驱或盘片不符合追加测试条件。")
         }
@@ -501,7 +502,8 @@ enum DiscBurnService {
                             detail: "收尾时盘片身份已变化；已停止后备推出。请只读重新识别。"))
                         return
                     }
-                    let identity = MediaIdentity(bsd: String(cString: bsd), registryID: media.registryID, bytes: media.bytes)
+                    let identity = MediaIdentity(bsd: String(cString: bsd), registryID: media.registryID,
+                        bytes: media.bytes, dvdROMBookType: media.dvdROMBookType != 0)
                     progress(BurnProgress(kind: .finishing, state: "EjectPreparation", fraction: nil,
                         detail: "后端已释放，系统仍识别到介质（\(identity.bsd)，\(identity.registryID)）；开始一次正常卸载和推出。"))
                     let service = try DiscEjectService()

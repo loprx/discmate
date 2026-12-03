@@ -9,7 +9,7 @@ struct ManualSessionClose: Identifiable, Sendable {
 
     func checkTarget() throws {
         try snapshot.identity.validate()
-        guard snapshot.incompleteSession,
+        guard snapshot.incompleteSession, !snapshot.identity.dvdROMBookType,
               let drive = (DRDevice.devices() as? [DRDevice])?.first(where: { $0.ioRegistryEntryPath() == drivePath }),
               drive.isValid() else { throw DiscFailure("原光驱或未关闭的会话已变化，请重新识别。") }
         let status = drive.status() as NSDictionary

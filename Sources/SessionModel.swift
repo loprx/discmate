@@ -280,6 +280,19 @@ final class SessionModel: ObservableObject {
                 self.transition(.ready, "已在访达打开系统当前挂载的 UDF 光盘；只读访问，未选择或验证其他会话，也未写盘。当前盘片布局暂不支持追加。")
                 self.log("UDF_SYSTEM_MOUNT_OPENED; readOnly=true; sessionSelection=system; filesVerified=false")
                 return
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOTSUP) {
+                guard let bsd else { throw error }
+                self.diagnostic(.preflightCapabilityRejected, error: error)
+                let service = try SessionMountService()
+                guard let path = try service.currentReadOnlyDVDMount(bsd: bsd) else { throw error }
+                guard NSWorkspace.shared.open(path) else {
+                    throw DiscFailure("访达未能打开系统已挂载的只读光盘目录。")
+                }
+                self.diagnostic(.mountReused, evidence: DiagnosticEvidence(
+                    device: DiagnosticDeviceEvidence(identityConfirmed: true),
+                    disc: DiagnosticDiscEvidence(filesystem: .iso9660)))
+                self.transition(.ready, "已在访达打开 macOS 当前挂载的只读光盘目录。最新会话未核对。")
+                return
             }
             if expected.udf != nil {
                 let service = try SessionMountService()
@@ -732,7 +745,9 @@ final class SessionModel: ObservableObject {
             latestSession: UInt16(exactly: snapshot.latest.session), latestStartLBA: snapshot.latest.start,
             nextWritableLBA: snapshot.writable?.nextWritable, freeBlocks: snapshot.writable?.freeBlocks,
             rootEntryCount: UInt32(exactly: snapshot.rootEntries.count), appendable: snapshot.appendable || snapshot.reservedTrack != nil, imageBytes: imageBytes,
-            filesystem: snapshot.filesystem, writeState: snapshot.appendState)))
+            filesystem: snapshot.filesystem, writeState: snapshot.appendState,
+            dvdROMBookType: snapshot.identity.dvdROMBookType,
+            readLimitBlocks: snapshot.identity.bytes / 2048, writeLimitBlocks: snapshot.writeLimitBlocks)))
     }
     private func log(_ text: String) {
         guard let logURL else { return }

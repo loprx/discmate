@@ -9,7 +9,7 @@ enum AppendImagePreparation {
               let start = writable.nextWritable, writable.freeBlocks > 0, !sources.isEmpty,
               (snapshot.recordedEntries != nil || snapshot.rootEntries.allSatisfy { !$0.directory }),
               snapshot.tracks.filter({ !$0.blank }).allSatisfy({ !$0.damaged && UInt64($0.start) + UInt64($0.blocks) <= start }),
-              UInt64(start) + UInt64(writable.freeBlocks) <= snapshot.identity.bytes / 2048 else {
+              UInt64(start) + UInt64(writable.freeBlocks) <= snapshot.writeLimitBlocks else {
             throw AppendPreflightFailure(.invalidTree, "需要可追加的数据盘及完整目录信息，请重新识别光盘。")
         }
         guard verified.isEmpty || (verified.count == oldFiles.count && Set(verified.map(\.path)) == Set(oldFiles.map(\.name))) else {
